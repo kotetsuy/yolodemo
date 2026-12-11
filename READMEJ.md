@@ -9,9 +9,9 @@ Radeon GPUとRyzen AI NPUを切り替えて物体検出を行うローカルデ�
 
 ## GPU更新（ROCm 10.2）
 
-GPU ワーカーは既定で ROCm 10.2 の MIGraphX と HIP グラフ再生を使用します。`bash scripts/setup_migraphx_rocm102.sh` で Python 3.14 の環境に MIGraphX 2.19 と ONNX Runtime の GPU プロバイダーを導入します。ONNX モデルがなければ yolofast の `bash scripts/export_migraphx.sh` で生成できます。`YOLOFAST_DIR` で yolofast の場所を変更できます。
+GPU ワーカーは既定で ROCm 10.2 の MIGraphX と HIP グラフ再生を使用します。`bash scripts/setup_migraphx_rocm102.sh` で Python 3.14 の環境に ONNX Runtime の GPU プロバイダーを導入します。システムの `/opt/rocm/extras-10/lib` に MIGraphX 2.19.0 が必要です。 `.cache/migraphx-ep-rocm102/libmigraphx-ep.so` にローカルビルドがあれば、そのプロバイダーを優先します。ONNX モデルがなければ yolofast の `bash scripts/export_migraphx.sh` で生成できます。`YOLOFAST_DIR` で yolofast の場所を変更できます。
 
-初回は FP32 ONNX モデルを GPU 向けにコンパイルしてキャッシュします。起動時に仮想環境の MIGraphX ライブラリが読み込まれたことを確認し、8入力の検出結果を FP32 PyTorch と比較します。
+初回は FP32 ONNX モデルを GPU 向けにコンパイルしてキャッシュします。起動時にシステムの MIGraphX ライブラリが読み込まれたことを確認し、8入力の検出結果を FP32 PyTorch と比較します。
 
 PyTorch 経路を使用する場合は `bash scripts/setup_rocm102_py314.sh` を実行し、起動前に `YOLODEMO_GPU_ENGINE=pytorch` を設定してください。Web サーバーは `.venv-web` の Python 3.15、NPU ワーカーは Ryzen AI 1.9 の Python 3.12 環境で動作します。
 

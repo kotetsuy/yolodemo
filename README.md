@@ -9,9 +9,9 @@ The demo requests **1920×1080 at 30 FPS** from the camera and shows inference F
 
 ## GPU update (ROCm 10.2)
 
-The GPU worker defaults to MIGraphX with ROCm 10.2 and HIP graph replay. Run `bash scripts/setup_migraphx_rocm102.sh` to install MIGraphX 2.19 and the ONNX Runtime GPU provider in Python 3.14. If the ONNX model is missing, generate it by running `bash scripts/export_migraphx.sh` in yolofast. Set `YOLOFAST_DIR` to change the yolofast root.
+The GPU worker defaults to MIGraphX with ROCm 10.2 and HIP graph replay. Run `bash scripts/setup_migraphx_rocm102.sh` to install the ONNX Runtime GPU provider in Python 3.14. The worker requires system MIGraphX 2.19.0 under `/opt/rocm/extras-10/lib`. A locally rebuilt provider at `.cache/migraphx-ep-rocm102/libmigraphx-ep.so` takes precedence over the wheel provider. If the ONNX model is missing, generate it by running `bash scripts/export_migraphx.sh` in yolofast. Set `YOLOFAST_DIR` to change the yolofast root.
 
-MIGraphX compiles and caches the FP32 ONNX model on first use. At startup, the worker verifies that the loaded MIGraphX libraries come from the virtual environment and compares eight inputs with FP32 PyTorch.
+MIGraphX compiles and caches the FP32 ONNX model on first use. At startup, the worker verifies that the loaded MIGraphX libraries come from the system installation and compares eight inputs with FP32 PyTorch.
 
 To use the PyTorch engine, run `bash scripts/setup_rocm102_py314.sh` and set `YOLODEMO_GPU_ENGINE=pytorch` before starting the demo. The Web server uses Python 3.15 in `.venv-web`, and the NPU worker uses the Python 3.12 environment supplied by Ryzen AI 1.9.
 

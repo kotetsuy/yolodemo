@@ -92,6 +92,12 @@ class Coordinator:
             if venv is None:
                 self.workers[name].update(state='error', error=f'Unknown YOLODEMO_GPU_ENGINE: {engine}')
                 return
+            if engine == 'migraphx':
+                library_paths = ['/opt/rocm/extras-10/lib', '/opt/rocm/extras-10/lib/migraphx/lib',
+                                 '/opt/rocm/core-10.2/lib']
+                if env.get('LD_LIBRARY_PATH'):
+                    library_paths.append(env['LD_LIBRARY_PATH'])
+                env['LD_LIBRARY_PATH'] = ':'.join(library_paths)
             cmd = [str(venv / 'bin/python'), *args]
         else:
             setup = ROOT / 'scripts/setup_ryzenai_1_9.sh'

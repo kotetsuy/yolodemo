@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """FP32 MIGraphX worker following yolofast's validated 448 inference path."""
+import ast
+import ctypes
 import os
 import platform
 from pathlib import Path
@@ -15,12 +17,12 @@ class MIGraphXGPU:
         os.environ.setdefault('ORT_MIGRAPHX_CACHE_DIR', str(ROOT / '.cache/migraphx-rocm102'))
         os.environ['YOLO_AUTOINSTALL'] = 'false'
         import torch
-        import migraphx_libs
         import onnxruntime as ort
         import ultralytics
         from importlib.metadata import version
         from ultralytics import YOLO
-        from ultralytics.nn.backends.onnx import ONNXBackend
+        import onnxruntime_ep_migraphx as ep
+        from ultralytics.nn.backends.onnx import _migraphx_cache_dir
         self.torch = torch
         if not torch.version.hip or not torch.cuda.is_available():
             raise RuntimeError('ROCm GPU is unavailable')
@@ -28,30 +30,49 @@ class MIGraphXGPU:
         model = YOLOFAST / 'models/migraphx/yolo26n-448-fp32.onnx'
         if not model.is_file():
             raise RuntimeError(f'MIGraphX model missing: {model}; run yolofast scripts/export_migraphx.sh')
-        self.backend = ONNXBackend(str(model), device=torch.device('cuda:0'))
+        # Register the plugin directly so it resolves MIGraphX through the worker's system library path.
+        ort_library = next((Path(ort.__file__).parent / 'capi').glob('libonnxruntime.so.1*'))
+        ctypes.CDLL(str(ort_library), mode=ctypes.RTLD_GLOBAL)
+        provider = ep.get_ep_name()
+        local_provider = ROOT / '.cache/migraphx-ep-rocm102/libmigraphx-ep.so'
+        provider_path = str(local_provider) if local_provider.is_file() else ep.get_library_path()
+        ort.register_execution_provider_library(provider, provider_path)
         with open('/proc/self/maps', encoding='utf-8') as maps:
             libraries = {line.split()[-1] for line in maps if '/libmigraphx' in line and '/libmigraphx-ep.so' not in line and '/' in line.split()[-1]}
-        library_root = Path(migraphx_libs.__file__).resolve().parent
+        library_root = Path('/opt/rocm/extras-10/lib').resolve()
         if not libraries or any(not Path(path).resolve().is_relative_to(library_root) for path in libraries):
             raise RuntimeError(f'Expected MIGraphX libraries under {library_root}; loaded: {sorted(libraries)}')
-        providers = self.backend.session.get_providers()
-        if self.backend.device.type != 'cuda' or not self.backend.use_io_binding or providers[0] != 'MIGraphXExecutionProvider':
-            raise RuntimeError('MIGraphX GPU with IO binding required; CPU fallback rejected')
-        inputs = self.backend.session.get_inputs()
-        outputs = self.backend.session.get_outputs()
-        if len(inputs) != 1 or inputs[0].shape != [1, 3, SIZE, SIZE] or inputs[0].type != 'tensor(float)' or len(outputs) != 1 or outputs[0].shape != [1, 300, 6]:
+        if not any(Path(path).name.startswith('libmigraphx.so.2019000') for path in libraries):
+            raise RuntimeError(f'Expected system MIGraphX 2.19.0; loaded: {sorted(libraries)}')
+        devices = [device for device in ort.get_ep_devices() if device.ep_name == provider]
+        if not devices:
+            raise RuntimeError(f'{provider} found no GPU devices')
+        os.environ.setdefault('MIGRAPHX_DISABLE_WINOGRAD', '1')
+        cache_dir = str(_migraphx_cache_dir(model))
+        os.environ['ORT_MIGRAPHX_CACHE_DIR'] = cache_dir
+        options = ort.SessionOptions()
+        options.add_provider_for_devices(devices[:1], {'cache_dir': cache_dir})
+        self.session = ort.InferenceSession(str(model), options, enable_fallback=False)
+        providers = self.session.get_providers()
+        if providers[0] != provider:
+            raise RuntimeError(f'Expected {provider}; active providers: {providers}')
+        inputs = self.session.get_inputs()
+        outputs = self.session.get_outputs()
+        if (len(inputs) != 1 or inputs[0].shape != [1, 3, SIZE, SIZE] or inputs[0].type != 'tensor(float)'
+                or len(outputs) != 1 or outputs[0].shape != [1, 300, 6] or outputs[0].type != 'tensor(float)'):
             raise RuntimeError('Expected fixed FP32 448 input and 300x6 end2end detections')
         self.x = torch.zeros((1, 3, SIZE, SIZE), device='cuda', dtype=torch.float32)
         self.host = torch.empty(self.x.shape, dtype=torch.float32, pin_memory=True)
-        self.input_value = ort.OrtValue.from_dlpack(self.x)
-        self.backend.io.bind_ortvalue_input(inputs[0].name, self.input_value)
-        self.output = self.backend.bindings[0]
-        self.names = self.backend.names
+        self.io = self.session.io_binding()
+        self.io.bind_ortvalue_input(inputs[0].name, ort.OrtValue.from_dlpack(self.x))
+        self.output = torch.empty(outputs[0].shape, device='cuda', dtype=torch.float32)
+        self.io.bind_ortvalue_output(outputs[0].name, ort.OrtValue.from_dlpack(self.output))
+        self.names = ast.literal_eval(self.session.get_modelmeta().custom_metadata_map['names'])
         self.info = dict(backend='gpu', engine='migraphx', device=torch.cuda.get_device_name(0),
                          python=platform.python_version(), torch=torch.__version__, hip=torch.version.hip,
                          ultralytics=ultralytics.__version__, onnxruntime=ort.__version__, providers=providers,
-                         migraphx=version('migraphx-libs'), migraphx_libraries=sorted(libraries),
-                         migraphx_ep=version('onnxruntime-ep-migraphx'),
+                         migraphx='2.19.0', migraphx_libraries=sorted(libraries),
+                         migraphx_ep=version('onnxruntime-ep-migraphx'), migraphx_ep_library=provider_path,
                          shape=list(self.x.shape), precision='fp32', model_sha256=sha256(model),
                          weights_sha256=sha256(WEIGHTS), hip_graph=True, prebind=True,
                          boundary=self.boundary, validation_criteria=dict(confidence=.25, min_iou=.95, max_score_diff=.03),
@@ -86,7 +107,7 @@ class MIGraphXGPU:
         self.torch.cuda.synchronize()
 
     def infer(self):
-        self.backend.session.run_with_iobinding(self.backend.io)
+        self.session.run_with_iobinding(self.io)
         self.torch.cuda.synchronize()
 
     def detections(self):
