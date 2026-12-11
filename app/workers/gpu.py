@@ -2,6 +2,7 @@
 """FP32 MIGraphX worker following yolofast's validated 448 inference path."""
 import os
 import platform
+from pathlib import Path
 from app.model_utils import WEIGHTS, YOLOFAST, ROOT, cases, sha256, write_json, compare_detections
 from app.preprocess import SIZE
 
@@ -14,18 +15,12 @@ class MIGraphXGPU:
         os.environ.setdefault('ORT_MIGRAPHX_CACHE_DIR', str(ROOT / '.cache/migraphx-rocm102'))
         os.environ['YOLO_AUTOINSTALL'] = 'false'
         import torch
+        import migraphx_libs
         import onnxruntime as ort
         import ultralytics
         from importlib.metadata import version
         from ultralytics import YOLO
         from ultralytics.nn.backends.onnx import ONNXBackend
-        # Ultralytics locates the C library through this package's __file__.
-        # Point its registration helper at the system installation instead.
-        import sys
-        import types
-        system_migraphx = types.ModuleType('migraphx_libs')
-        system_migraphx.__file__ = '/opt/rocm/extras-10/lib/__init__.py'
-        sys.modules['migraphx_libs'] = system_migraphx
         self.torch = torch
         if not torch.version.hip or not torch.cuda.is_available():
             raise RuntimeError('ROCm GPU is unavailable')
@@ -36,9 +31,9 @@ class MIGraphXGPU:
         self.backend = ONNXBackend(str(model), device=torch.device('cuda:0'))
         with open('/proc/self/maps', encoding='utf-8') as maps:
             libraries = {line.split()[-1] for line in maps if '/libmigraphx' in line and '/libmigraphx-ep.so' not in line and '/' in line.split()[-1]}
-        system_root = '/opt/rocm/extras-10/lib/'
-        if not libraries or any(not path.startswith(system_root) for path in libraries):
-            raise RuntimeError(f'Expected system MIGraphX libraries under {system_root}; loaded: {sorted(libraries)}')
+        library_root = Path(migraphx_libs.__file__).resolve().parent
+        if not libraries or any(not Path(path).resolve().is_relative_to(library_root) for path in libraries):
+            raise RuntimeError(f'Expected MIGraphX libraries under {library_root}; loaded: {sorted(libraries)}')
         providers = self.backend.session.get_providers()
         if self.backend.device.type != 'cuda' or not self.backend.use_io_binding or providers[0] != 'MIGraphXExecutionProvider':
             raise RuntimeError('MIGraphX GPU with IO binding required; CPU fallback rejected')
@@ -55,7 +50,8 @@ class MIGraphXGPU:
         self.info = dict(backend='gpu', engine='migraphx', device=torch.cuda.get_device_name(0),
                          python=platform.python_version(), torch=torch.__version__, hip=torch.version.hip,
                          ultralytics=ultralytics.__version__, onnxruntime=ort.__version__, providers=providers,
-                         migraphx='system', migraphx_libraries=sorted(libraries), migraphx_ep=version('onnxruntime-ep-migraphx'),
+                         migraphx=version('migraphx-libs'), migraphx_libraries=sorted(libraries),
+                         migraphx_ep=version('onnxruntime-ep-migraphx'),
                          shape=list(self.x.shape), precision='fp32', model_sha256=sha256(model),
                          weights_sha256=sha256(WEIGHTS), hip_graph=True, prebind=True,
                          boundary=self.boundary, validation_criteria=dict(confidence=.25, min_iou=.95, max_score_diff=.03),

@@ -85,13 +85,13 @@ class Coordinator:
         args = ['-m', 'app.workers.run', '--backend', name, '--bus', str(self.path), '--report-dir', str(self.folder)]
         if name == 'gpu':
             engine = env.get('YOLODEMO_GPU_ENGINE', 'migraphx')
-            venv = {'pytorch': YOLOFAST / '.venv-rocm102-py314', 'migraphx': ROOT / '.venv-migraphx-rocm102'}.get(engine)
+            torch_venv = ROOT / '.venv-rocm102-py314'
+            if not (torch_venv / 'bin/python').is_file():
+                torch_venv = YOLOFAST / '.venv-rocm102-py314'
+            venv = {'pytorch': torch_venv, 'migraphx': ROOT / '.venv-migraphx-rocm102'}.get(engine)
             if venv is None:
                 self.workers[name].update(state='error', error=f'Unknown YOLODEMO_GPU_ENGINE: {engine}')
                 return
-            if engine == 'migraphx':
-                system_lib = '/opt/rocm/extras-10/lib'
-                env['LD_LIBRARY_PATH'] = ':'.join(filter(None, (system_lib, system_lib + '/migraphx/lib', env.get('LD_LIBRARY_PATH'))))
             cmd = [str(venv / 'bin/python'), *args]
         else:
             setup = ROOT / 'scripts/setup_ryzenai_1_9.sh'

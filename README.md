@@ -9,11 +9,11 @@ The demo requests **1920×1080 at 30 FPS** from the camera and shows inference F
 
 ## GPU update (ROCm 10.2)
 
-The default GPU worker uses FP32 ONNX and MIGraphX with ROCm 10.2 and HIP graph replay. Run `bash scripts/setup_migraphx_rocm102.sh` to create the independent Python 3.12 environment, and run `bash scripts/export_migraphx.sh` in yolofast to prepare the ONNX model. The worker validates eight inputs against FP32 PyTorch at startup. `YOLOFAST_DIR` changes the yolofast root.
+The GPU worker defaults to MIGraphX with ROCm 10.2 and HIP graph replay. Run `bash scripts/setup_migraphx_rocm102.sh` to install MIGraphX 2.19 and the ONNX Runtime GPU provider in Python 3.14. If the ONNX model is missing, generate it by running `bash scripts/export_migraphx.sh` in yolofast. Set `YOLOFAST_DIR` to change the yolofast root.
 
-The GPU worker loads system MIGraphX from `/opt/rocm/extras-10/lib` and verifies the loaded library paths at startup. The ONNX Runtime MIGraphX execution provider remains in the Python environment.
+MIGraphX compiles and caches the FP32 ONNX model on first use. At startup, the worker verifies that the loaded MIGraphX libraries come from the virtual environment and compares eight inputs with FP32 PyTorch.
 
-The alternative PyTorch path uses yolofast's `.venv-rocm102-py314`; prepare it with `bash scripts/setup_rocm102_py314.sh` in yolofast and set `YOLODEMO_GPU_ENGINE=pytorch` before starting the demo or running `create_models.sh`. Existing ROCm 10.0 MIGraphX measurements do not establish performance on ROCm 10.2.
+To use the PyTorch engine, run `bash scripts/setup_rocm102_py314.sh` and set `YOLODEMO_GPU_ENGINE=pytorch` before starting the demo. The Web server uses Python 3.15 in `.venv-web`, and the NPU worker uses the Python 3.12 environment supplied by Ryzen AI 1.9.
 
 ## Related Projects
 
@@ -43,13 +43,13 @@ This table matches the yolodemo additional-environment section in the upstream R
 
 | Purpose | Environment |
 |---|---|
-| GPU | `./.venv-migraphx-rocm102`, MIGraphX and PyTorch ROCm 10.2, Radeon 8060S |
+| GPU | Radeon 8060S with ROCm 10.2 and either `./.venv-rocm102-py314` (PyTorch) or `./.venv-migraphx-rocm102` (MIGraphX) |
 | ONNX export | `~/yolofast/.venv-npu-export` |
 | Quantization | `./.venv-quant`, AMD Quark |
 | NPU | `scripts/setup_ryzenai_1_9.sh`, VitisAI EP, `/dev/accel/accel0` |
 | Weights | `~/yolofast/models/yolo26n.pt` |
 | Calibration recipe | `~/yolofast/distribute/models/npu/accuracy95/perchannel/yolo26n-640-a16w8.json` and its specified 60 images |
-| Web | `uv`, Python 3.12, `requirements.txt`, Chrome |
+| Web | `uv`, Python 3.15, `requirements.txt`, Chrome |
 | Native build tools | A C++ compiler toolchain (for example, Ubuntu `build-essential`); Ninja is installed in `.venv-quant` |
 
 Set `YOLOFAST_DIR` to change the yolofast location. On another machine, prepare compatible runtimes, weights, calibration images, and the required directory layout first. The model creation script checks prerequisites; it does not provision the GPU/NPU environments. Do not replace the VitisAI SDK environment with the CPU `onnxruntime` package from another environment. The demo creates 448 models under `models/npu/` without overwriting the existing 640 models.
@@ -154,7 +154,7 @@ Backend switching waits for the previous worker to stop processing, updates the 
 
 ## Inference and Numerical Validation
 
-The default GPU uses FP32 MIGraphX with HIP graph replay and increments its counter after GPU synchronization. Startup compares eight inputs against FP32 PyTorch at confidence 0.25, requiring matching detection counts and classes, IoU≥0.95 and score differences≤0.03. GPU model hashes and runtime versions are saved in the validation report.
+Both GPU engines use FP32 and HIP graph replay, and count completed inference after GPU synchronization. Startup compares eight inputs against FP32 PyTorch eager execution at confidence 0.25, requiring matching detection counts and classes, IoU≥0.95 and score differences≤0.03. GPU model hashes and runtime versions are saved in the validation report.
 
 The NPU retains yolofast's **A16W8, per-channel, MinMax, and CLE** settings and its 60 calibration images. It preserves the QDQ parameters recalibrated at 448, runs the backbone and box inference on the NPU, and runs the classification head and its preceding SiLU on the CPU. This arrangement improved the score differences that exceeded the acceptance criteria in the full-NPU configuration. The displayed loop speed includes the CPU head, INT16 input quantization, and Top-k.
 
@@ -178,14 +178,14 @@ This checks exact raw-output and detection equality, the original startup valida
 ## Validation and Performance Measurement
 
 ```bash
-uv pip install --python .venv/bin/python pytest
-.venv/bin/python -m pytest -q
+uv pip install --python .venv-web/bin/python pytest
+.venv-web/bin/python -m pytest -q
 # Run after starting the demo in another terminal
-.venv/bin/python scripts/benchmark_demo.py --output results/benchmark-formal.json
-.venv/bin/python scripts/benchmark_demo.py --seconds 300 --repeats 1 --output results/benchmark-stress.json
+.venv-web/bin/python scripts/benchmark_demo.py --output results/benchmark-formal.json
+.venv-web/bin/python scripts/benchmark_demo.py --seconds 300 --repeats 1 --output results/benchmark-stress.json
 # Automated Chrome validation (validation dependency)
-uv pip install --python .venv/bin/python playwright
-.venv/bin/python scripts/check_browser.py
+uv pip install --python .venv-web/bin/python playwright
+.venv-web/bin/python scripts/check_browser.py
 ```
 
 Performance measurements use the selected backend's actual counters while also receiving MJPEG video. Formal benchmarks and continuous operation results are summarized in `results/VALIDATION.md`. Each run saves its environment, numerical validation, switching history, and shutdown state under `results/demo-<timestamp>-<ID>/`.

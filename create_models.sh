@@ -52,8 +52,14 @@ if [[ "$task_setup_only" == 1 ]]; then
   "$task_quant_python" -c 'from quark.onnx import ModelQuantizer; import cv2, onnx, onnxruntime; print("Local quantization environment: OK")'
   exit 0
 fi
-case "${YOLODEMO_GPU_ENGINE:-migraphx}" in
-  pytorch) task_gpu_python="$YOLOFAST_DIR/.venv-rocm102-py314/bin/python" ;;
+source scripts/runtime_env.sh
+case "$YOLODEMO_GPU_ENGINE" in
+  pytorch)
+    task_gpu_python="$PWD/.venv-rocm102-py314/bin/python"
+    if [[ ! -x "$task_gpu_python" ]]; then
+      task_gpu_python="$YOLOFAST_DIR/.venv-rocm102-py314/bin/python"
+    fi
+    ;;
   migraphx) task_gpu_python="$PWD/.venv-migraphx-rocm102/bin/python" ;;
   *) echo 'Invalid YOLODEMO_GPU_ENGINE; use pytorch or migraphx.' >&2; exit 1 ;;
 esac
@@ -65,7 +71,7 @@ done
 command -v uv >/dev/null || { echo 'Missing uv' >&2; exit 1; }
 "$task_export_python" -c 'import torch, ultralytics, onnx'
 "$task_gpu_python" -c 'import torch, ultralytics'
-if [[ "${YOLODEMO_GPU_ENGINE:-migraphx}" == migraphx ]]; then
+if [[ "$YOLODEMO_GPU_ENGINE" == migraphx ]]; then
   "$task_gpu_python" -c 'import onnxruntime; from ultralytics.nn.backends.onnx import ONNXBackend'
   [[ -f "$YOLOFAST_DIR/models/migraphx/yolo26n-448-fp32.onnx" ]] || { echo 'Missing MIGraphX FP32 model. Run scripts/export_migraphx.sh in yolofast first.' >&2; exit 1; }
 fi
@@ -100,8 +106,7 @@ print('NPU device and runtime: OK')
 PY
 )
 if [[ "$task_check_only" == 1 ]]; then exit 0; fi
-if [[ ! -x .venv/bin/python ]]; then uv venv --python 3.12 .venv; fi
-uv pip install --python .venv/bin/python -r requirements.txt
+prepare_web_env
 for task_stage in export split quant int16; do
   echo "Model stage: $task_stage"
   if [[ "$task_stage" == export ]]; then
@@ -120,6 +125,6 @@ fi
   export NPU_MODEL="$task_candidate"
   python scripts/validate_models.py npu
 )
-.venv/bin/python scripts/select_npu_model.py
+.venv-web/bin/python scripts/select_npu_model.py
 "$task_gpu_python" scripts/validate_models.py gpu
 printf '%s\n' 'Models ready. Generated models, metadata and validation reports are excluded from Git.'

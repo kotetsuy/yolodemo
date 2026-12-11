@@ -1,5 +1,7 @@
 # Local environments and runtime caches
 .venv/
+.venv-web/
+.venv-rocm102-py314/
 .venv-quant/
 .venv-migraphx-rocm102/
 .python/

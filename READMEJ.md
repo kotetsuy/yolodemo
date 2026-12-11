@@ -9,11 +9,11 @@ Radeon GPUとRyzen AI NPUを切り替えて物体検出を行うローカルデ�
 
 ## GPU更新（ROCm 10.2）
 
-GPUワーカーの既定は ROCm 10.2 の FP32 ONNX＋MIGraphX と HIP グラフ再生です。`bash scripts/setup_migraphx_rocm102.sh` で独立した Python 3.12 環境を作成し、yolofast で `bash scripts/export_migraphx.sh` を実行して ONNX モデルを準備してください。起動時に8入力の検出結果を FP32 PyTorch と比較します。`YOLOFAST_DIR` で yolofast の場所を変更できます。
+GPU ワーカーは既定で ROCm 10.2 の MIGraphX と HIP グラフ再生を使用します。`bash scripts/setup_migraphx_rocm102.sh` で Python 3.14 の環境に MIGraphX 2.19 と ONNX Runtime の GPU プロバイダーを導入します。ONNX モデルがなければ yolofast の `bash scripts/export_migraphx.sh` で生成できます。`YOLOFAST_DIR` で yolofast の場所を変更できます。
 
-GPUワーカーは `/opt/rocm/extras-10/lib` にあるシステムの MIGraphX を使用し、起動時に読み込まれたライブラリのパスを確認します。ONNX Runtime の MIGraphX execution provider は Python 仮想環境に置きます。
+初回は FP32 ONNX モデルを GPU 向けにコンパイルしてキャッシュします。起動時に仮想環境の MIGraphX ライブラリが読み込まれたことを確認し、8入力の検出結果を FP32 PyTorch と比較します。
 
-PyTorch 経路を使用する場合は、yolofast で `bash scripts/setup_rocm102_py314.sh` を実行し、デモまたは `create_models.sh` の実行前に `YOLODEMO_GPU_ENGINE=pytorch` を設定してください。従来の ROCm 10.0 MIGraphX の測定結果は、ROCm 10.2 の性能を示すものではありません。
+PyTorch 経路を使用する場合は `bash scripts/setup_rocm102_py314.sh` を実行し、起動前に `YOLODEMO_GPU_ENGINE=pytorch` を設定してください。Web サーバーは `.venv-web` の Python 3.15、NPU ワーカーは Ryzen AI 1.9 の Python 3.12 環境で動作します。
 
 ## 関連プロジェクト
 
@@ -43,13 +43,13 @@ cd ~/yolodemo
 
 | 用途 | 環境 |
 |---|---|
-| GPU | `./.venv-migraphx-rocm102`、MIGraphXとPyTorch ROCm 10.2、Radeon 8060S |
+| GPU | Radeon 8060S、ROCm 10.2、`./.venv-rocm102-py314`（PyTorch）または `./.venv-migraphx-rocm102`（MIGraphX） |
 | ONNX export | `~/yolofast/.venv-npu-export` |
 | 量子化 | `./.venv-quant`、AMD Quark |
 | NPU | `scripts/setup_ryzenai_1_9.sh`、VitisAI EP、`/dev/accel/accel0` |
 | 重み | `~/yolofast/models/yolo26n.pt` |
 | 校正レシピ | `~/yolofast/distribute/models/npu/accuracy95/perchannel/yolo26n-640-a16w8.json` と記載された60画像 |
-| Web | `uv`、Python 3.12、`requirements.txt`、Chrome |
+| Web | `uv`、Python 3.15、`requirements.txt`、Chrome |
 | ネイティブビルド | C++コンパイラ一式（Ubuntuの `build-essential` など）。Ninjaは `.venv-quant` に導入 |
 
 `YOLOFAST_DIR`でyolofastの位置を変更できます。他のマシンでは互換性のあるランタイム、重み、校正画像と所定のディレクトリ構成を先に用意してください。モデル生成スクリプトは前提を確認しますが、GPU/NPU環境を構築するものではありません。VitisAI SDK環境を別環境のCPU用 `onnxruntime` で置き換えないでください。既存の640用モデルを上書きせず、448用モデルを `models/npu/` に作成します。
@@ -154,7 +154,7 @@ GPUは同期を含み、NPUはINT16量子化・NPU実行・CPU分類ヘッド・
 
 ## 推論方式と数値検証
 
-既定のGPUはFP32 MIGraphXのHIPグラフ再生を使い、GPU同期完了後にカウンターを増やします。起動時に8入力をFP32 PyTorchと比較し、信頼度0.25以上で検出数・クラス一致、IoU≥0.95、スコア差≤0.03を要求します。GPUモデルのハッシュとランタイムの版を検証レポートに保存します。
+どちらのGPUエンジンもFP32でHIPグラフを再生し、GPU同期完了後に推論回数を増やします。起動時に8入力をFP32 PyTorchの通常実行と比較し、信頼度0.25以上で検出数・クラス一致、IoU≥0.95、スコア差≤0.03を要求します。GPUモデルのハッシュとランタイムの版を検証レポートに保存します。
 
 NPUはyolofastの **A16W8・per-channel・MinMax・CLE** と60枚の校正画像を引き継ぎます。448で再校正したQDQパラメーターを保持し、バックボーンと枠の推論をNPU、分類ヘッドと直前のSiLUをCPUで実行します。全NPU構成ではスコア差が基準を超えたため、この構成で改善しました。CPUヘッドとINT16入力量子化、Top-kを含む実際のループ速度を表示します。
 
@@ -178,14 +178,14 @@ PYTHONPATH="$PWD" OPENBLAS_NUM_THREADS=1 python scripts/check_npu_output_sync.py
 ## 検証・性能測定
 
 ```bash
-uv pip install --python .venv/bin/python pytest
-.venv/bin/python -m pytest -q
+uv pip install --python .venv-web/bin/python pytest
+.venv-web/bin/python -m pytest -q
 # デモを別ターミナルで起動してから実行
-.venv/bin/python scripts/benchmark_demo.py --output results/benchmark-formal.json
-.venv/bin/python scripts/benchmark_demo.py --seconds 300 --repeats 1 --output results/benchmark-stress.json
+.venv-web/bin/python scripts/benchmark_demo.py --output results/benchmark-formal.json
+.venv-web/bin/python scripts/benchmark_demo.py --seconds 300 --repeats 1 --output results/benchmark-stress.json
 # Chrome自動検証（検証用依存）
-uv pip install --python .venv/bin/python playwright
-.venv/bin/python scripts/check_browser.py
+uv pip install --python .venv-web/bin/python playwright
+.venv-web/bin/python scripts/check_browser.py
 ```
 
 性能測定は選択した演算器の実カウンターを使い、MJPEGも受信します。正式測定と連続動作の結果は `results/VALIDATION.md` にまとめます。各起動の環境、数値検証、切り替え履歴、終了状態は `results/demo-日時-ID/` に保存します。
